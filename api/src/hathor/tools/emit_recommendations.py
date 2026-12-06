@@ -30,10 +30,12 @@ from datetime import date
 from claude_agent_sdk import tool
 from pydantic import ValidationError
 
-# NOTE: hathor.safety.phase_e is NOT imported at module level.
-# phase_e.py imports from hathor.tools.dose_validation, which triggers
-# hathor/tools/__init__.py, which imports this module → circular import.
-# Deferring the import to inside the function body breaks the cycle.
+from hathor.safety.phase_e import (
+    REQUIRED_COMPONENT_ANTIGENS,
+    ClinicalContext,
+    expand_antigen_coverage,
+    gate,
+)
 from hathor.schemas.recommendation import (
     DOSE_VERDICT_INDEX_CONTRACT,
     MISSING_SOURCE_DOSE_INDICES,
@@ -88,12 +90,6 @@ def _check_emission_completeness(
     specific clinical fix identified in docs/CLINICAL_DECISIONS.md Q6 that
     the agent otherwise sometimes omits in live runs.
     """
-    # Deferred import — matches the tool body pattern for the same reason.
-    from hathor.safety.phase_e import (
-        REQUIRED_COMPONENT_ANTIGENS,
-        expand_antigen_coverage,
-    )
-
     coverage: set[str] = set()
     for rec in recommendations:
         coverage |= expand_antigen_coverage(rec.antigen)
@@ -136,10 +132,6 @@ def _check_emission_completeness(
     },
 )
 async def emit_recommendations(args: dict) -> dict:
-    # Deferred import — must stay inside the function to avoid circular import.
-    # See module-level comment above.
-    from hathor.safety.phase_e import ClinicalContext, gate
-
     raw_recs: list = args.get("recommendations", [])
     ctx_dict: dict = args.get("clinical_context", {})
 
