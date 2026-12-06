@@ -1066,17 +1066,6 @@ export default function DemoPage() {
     setValidationResults(null);
   }, []);
 
-  const handleRedactionApplied = useCallback(
-    (payload: RedactionApplyPayload) => {
-      setRedacted(payload);
-      // Auto-advance to parse.
-      void runParse(payload);
-      // (runParse defined below — captured via closure after declaration.)
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [meta.sourceCountry],
-  );
-
   const runParse = useCallback(
     async (payload: RedactionApplyPayload) => {
       setParsing(true);
@@ -1122,6 +1111,14 @@ export default function DemoPage() {
       }
     },
     [meta.sourceCountry, meta.childDob],
+  );
+
+  const handleRedactionApplied = useCallback(
+    (payload: RedactionApplyPayload) => {
+      setRedacted(payload);
+      void runParse(payload);
+    },
+    [runParse],
   );
 
   // "Re-parse with current rules" — re-run the vision pass against the
