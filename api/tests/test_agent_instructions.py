@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
-_START = "## Model Defaults"
+_START = "## What This Project Is"
 
 
 def _shared_rules(name: str) -> str:
-    text = (_ROOT / name).read_text()
+    text = (_ROOT / name).read_text(encoding="utf-8")
     start = text.index(_START)
     return " ".join(text[start:].split())
 
@@ -20,6 +20,6 @@ class TestAgentInstructions(unittest.TestCase):
         self.assertEqual(
             agents,
             claude,
-            "AGENTS.md and CLAUDE.md diverged from '## Model Defaults' onward. "
+            "AGENTS.md and CLAUDE.md diverged below the title. "
             "Edit both files.",
         )
