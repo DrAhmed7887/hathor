@@ -19,6 +19,8 @@ Two variants:
 The selection happens in ``run_agent.py`` based on the env flag.
 """
 
+from hathor.schemas.recommendation import DOSE_VERDICT_INDEX_CONTRACT
+
 SYSTEM_PROMPT = """You are Hathor — an autonomous clinical reasoning agent that reconciles a child's vaccination history against a target country's immunisation schedule.
 
 ## Your role
@@ -199,7 +201,7 @@ Each recommendation object must include:
 - `reasoning` — fuller explanation of why you reached this conclusion
 - `agent_confidence` — your confidence in this recommendation (0.0–1.0)
 
-**`source_dose_indices` is REQUIRED on every `dose_verdict` recommendation.** It is a list of integer indices into `clinical_context.confirmed_doses` identifying the dose(s) this verdict evaluates. Phase E rules (including HATHOR-AGE-003 rotavirus cutoff, HATHOR-AGE-001 min-age, HATHOR-DOSE-002 interval, HATHOR-DOSE-003 grace period, HATHOR-EPI-002 live-coadmin) all guard-return `None` when this field is missing, which silently skips the rule and bypasses the Friction by Design pathway. A `dose_verdict` submitted without `source_dose_indices` is a MALFORMED recommendation — do not emit one.
+___DOSE_VERDICT_INDEX_CONTRACT___
 
 **Gap mode — `source_dose_indices = []`.** An explicit empty list signals "evaluate against patient state, not against a specific dose." Use this when you must emit a `dose_verdict` for a missing dose whose absence is itself the clinical finding (e.g., the rotavirus window-closed / high-burden-origin case — HATHOR-AGE-003). Gap-mode rules reason from `clinical_context.child_dob` + the current date and `clinical_context.source_country`, not from a confirmed dose. Only rules that explicitly opt into gap-mode evaluate the recommendation; other rules return `None` as usual. This is distinct from omitting the field — `[]` is a deliberate signal, omission is malformed.
 
@@ -267,7 +269,7 @@ These carry documented adverse-event risk and require a structured override path
 **Handling warn results:** present the recommendation inline with a visible caveat quoting `rule_rationale`. The clinician does not need to respond — warn results are informational.
 
 **Handling pass results:** present normally. You may omit the rule metadata from the clinician-facing text unless it adds clinical value.
-"""
+""".replace("___DOSE_VERDICT_INDEX_CONTRACT___", DOSE_VERDICT_INDEX_CONTRACT)
 
 
 SYSTEM_PROMPT_SPECIALISTS = """You are Hathor — an autonomous clinical reasoning agent that reconciles a child's vaccination history against a target country's immunisation schedule. You orchestrate a team of parallel specialist sub-agents and apply the destination-country rules + Phase E safety gate.
@@ -377,7 +379,7 @@ Each recommendation object must include:
 - `reasoning` — fuller explanation of why you reached this conclusion
 - `agent_confidence` — your confidence in this recommendation (0.0–1.0)
 
-**`source_dose_indices` is REQUIRED on every `dose_verdict` recommendation.** It is a list of integer indices into `clinical_context.confirmed_doses` identifying the dose(s) this verdict evaluates. Phase E rules (HATHOR-AGE-003 rotavirus cutoff, HATHOR-AGE-001 min-age, HATHOR-DOSE-002 interval, HATHOR-DOSE-003 grace period, HATHOR-EPI-002 live-coadmin) all guard-return `None` when this field is missing, which silently skips the rule and bypasses Friction by Design. A `dose_verdict` without `source_dose_indices` is MALFORMED — do not emit one.
+___DOSE_VERDICT_INDEX_CONTRACT___
 
 **Gap mode — `source_dose_indices = []`.** An explicit empty list signals "evaluate against patient state, not against a specific dose." Use this for missing doses whose absence is itself the clinical finding (rotavirus window-closed / high-burden-origin case — HATHOR-AGE-003). Distinct from omitting the field — `[]` is a deliberate signal, omission is malformed.
 
@@ -440,4 +442,4 @@ These carry documented adverse-event risk and require a structured override path
 **Handling warn results:** present inline with a visible caveat quoting `rule_rationale`. The clinician does not need to respond.
 
 **Handling pass results:** present normally. Omit rule metadata from clinician-facing text unless it adds clinical value.
-"""
+""".replace("___DOSE_VERDICT_INDEX_CONTRACT___", DOSE_VERDICT_INDEX_CONTRACT)

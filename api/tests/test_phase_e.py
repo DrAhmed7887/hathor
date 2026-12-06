@@ -1497,47 +1497,64 @@ class TestEmitRecommendationsIntegration(unittest.TestCase):
         self.assertEqual(age003[0]["severity"], "override_required")
         self.assertIn("HIGH_BURDEN_ORIGIN", age003[0]["override_justification_codes"])
 
-    def test_missing_source_dose_indices_leaves_rule_silent(self):
-        """Contract regression: if a dose_verdict is submitted WITHOUT source_dose_indices,
-        HATHOR-AGE-003's guard clause returns None and the override_required pathway is
-        NOT reached. This is by design (defensive early-exit on malformed input) and
-        is precisely why the agent prompt + tool description must require the field.
+    def test_omitted_source_dose_indices_is_rejected(self):
+        from hathor.agent_prompt import SYSTEM_PROMPT, SYSTEM_PROMPT_SPECIALISTS
+        from hathor.schemas.recommendation import DOSE_VERDICT_INDEX_CONTRACT
 
-        This test pins that behavior so if we ever "fix" the guard to also fire on
-        malformed input, the contract change is explicit."""
         confirmed_doses = [
             {"antigen": "Rotavirus", "date_administered": "2024-05-01", "dose_number": 1},
             *self._NPI_COMPLETE_DOSES,
         ]
-        payload = {
-            "recommendations": [
-                {
-                    "recommendation_id": "rec-rota-malformed",
-                    "kind": "dose_verdict",
-                    "antigen": "Rotavirus",
-                    "dose_number": 1,
-                    "agent_rationale": "Rotavirus dose 1 past cutoff (MISSING indices).",
-                    "reasoning": "This emission omits source_dose_indices.",
-                    "agent_confidence": 0.95,
-                    # NOTE: source_dose_indices intentionally omitted
-                },
-            ],
-            "clinical_context": {
-                "child_dob": "2024-01-01",
-                "target_country": "Egypt",
-                "source_country": "Nigeria",
-                "confirmed_doses": confirmed_doses,
-            },
+        base_rec = {
+            "recommendation_id": "rec-rota-malformed",
+            "kind": "dose_verdict",
+            "antigen": "Rotavirus",
+            "dose_number": 1,
+            "agent_rationale": "Rotavirus dose 1 past cutoff (MISSING indices).",
+            "reasoning": "This emission omits source_dose_indices.",
+            "agent_confidence": 0.95,
         }
+        for label, rec in (
+            ("missing key", dict(base_rec)),
+            ("null", {**base_rec, "source_dose_indices": None}),
+        ):
+            with self.subTest(label=label):
+                body = self._invoke({
+                    "recommendations": [rec],
+                    "clinical_context": {
+                        "child_dob": "2024-01-01",
+                        "target_country": "Egypt",
+                        "source_country": "Nigeria",
+                        "confirmed_doses": confirmed_doses,
+                    },
+                })
+                self.assertEqual(body.get("error"), "missing_source_dose_indices", body)
+                self.assertNotIn("active_results", body)
+                self.assertIn("source_dose_indices", body.get("message", ""))
 
-        body = self._invoke(payload)
-        self.assertNotIn("error", body, f"completeness should pass; got: {body}")
-        # HATHOR-AGE-003 should be silent (no active result) when indices are missing
-        age003 = [r for r in body["active_results"] if r["rule_id"] == "HATHOR-AGE-003"]
-        self.assertEqual(len(age003), 0, "HATHOR-AGE-003 must not fire without source_dose_indices")
 
+        with self.subTest(label="mixed batch keeps schema errors"):
+            body = self._invoke({
+                "recommendations": [
+                    dict(base_rec),
+                    {**base_rec, "recommendation_id": "rec-bad-confidence",
+                     "source_dose_indices": [0], "agent_confidence": "high"},
+                ],
+                "clinical_context": {
+                    "child_dob": "2024-01-01",
+                    "target_country": "Egypt",
+                    "source_country": "Nigeria",
+                    "confirmed_doses": confirmed_doses,
+                },
+            })
+            self.assertEqual(body.get("error"), "missing_source_dose_indices", body)
+            self.assertEqual(len(body["details"]), 1, body)
+            self.assertEqual(len(body.get("schema_errors", [])), 1, body)
 
-# ── Server-side emission completeness + ID namespace ownership ────────────────
+        self.assertIn(DOSE_VERDICT_INDEX_CONTRACT, SYSTEM_PROMPT)
+        self.assertIn(DOSE_VERDICT_INDEX_CONTRACT, SYSTEM_PROMPT_SPECIALISTS)
+        self.assertNotIn("guard-return", SYSTEM_PROMPT)
+        self.assertNotIn("guard-return", SYSTEM_PROMPT_SPECIALISTS)
 
 
 class TestEmissionCompletenessAndIdNamespace(unittest.TestCase):
