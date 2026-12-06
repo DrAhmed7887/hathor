@@ -37,8 +37,8 @@ export async function GET(
       { status: 404 },
     );
   }
-  const filePath = path.join(repoRoot(), "data", "schedules", file);
   try {
+    const filePath = path.join(repoRoot(), "data", "schedules", file);
     const raw = await fs.readFile(filePath, "utf-8");
     return new Response(raw, {
       headers: {

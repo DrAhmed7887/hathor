@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,13 +28,24 @@ test("joining cwd with .. misses the schedule when cwd is the repo root", () => 
   );
 });
 
-test("app routes do not join process.cwd() with ..", () => {
-  const app = path.join(repoRoot(here), "web", "app");
-  const route = path.join(app, "api", "schedule", "[country]", "route.ts");
-  const text = readFileSync(route, "utf8");
-  assert.equal(
-    text.includes('process.cwd(), ".."'),
-    false,
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((rel) => rel.endsWith(".ts") || rel.endsWith(".tsx"))
+    .map((rel) => path.join(dir, rel));
+}
+
+const CWD_PARENT = /process\.cwd\(\)\s*,\s*["'`]\.\.["'`]/;
+
+test("app and lib code do not join process.cwd() with ..", () => {
+  const web = path.join(repoRoot(here), "web");
+  const hits = ["app", "lib", "components"]
+    .flatMap((dir) => sourceFiles(path.join(web, dir)))
+    .filter((file) => !file.endsWith("repo-root.test.ts"))
+    .filter((file) => CWD_PARENT.test(readFileSync(file, "utf8")))
+    .map((file) => path.relative(web, file));
+  assert.deepEqual(
+    hits,
+    [],
     'Use repoRoot() from web/lib/repo-root.ts. Do not join process.cwd() with "..".',
   );
 });

@@ -17,8 +17,10 @@ class TestRepoRoot(unittest.TestCase):
         card_extraction = (
             repo_root() / "api" / "src" / "hathor" / "tools" / "card_extraction.py"
         )
-        wrong = card_extraction.resolve().parents[5]
-        self.assertFalse((wrong / "data" / "schedules" / "egypt.json").is_file())
+        parents = card_extraction.resolve().parents
+        if len(parents) <= 5:
+            self.skipTest("repo is cloned too close to / for parents[5] to exist")
+        self.assertFalse((parents[5] / "data" / "schedules" / "egypt.json").is_file())
 
     def test_production_code_does_not_count_parents(self):
         src = repo_root() / "api" / "src"
