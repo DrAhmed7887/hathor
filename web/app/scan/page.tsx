@@ -24,7 +24,14 @@
  *   falls back to the WHO 6/10/14-week baseline for the comparison.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 
 import { parseSSEChunk } from "@/lib/sse-parser";
@@ -179,6 +186,14 @@ const SUGGESTED_COUNTRIES = [
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+function subscribeToNothing(): () => void {
+  return () => {};
+}
+
+function readScenarioId(): string | null {
+  return new URLSearchParams(window.location.search).get("scenario");
+}
+
 export default function ScanPage() {
   // Patient context
   const [dob, setDob] = useState<string>("2024-06-15");
@@ -210,9 +225,26 @@ export default function ScanPage() {
   );
 
   // Scenario prefill (set when /scan is opened with ?scenario=<id>).
-  const [activeScenario, setActiveScenario] = useState<DemoScenario | null>(
+  // The id is read from the URL on the client only (null during SSR), and
+  // DOB + source country are prefilled during render the first time a
+  // scenario id is seen, so the fields stay editable afterwards.
+  const scenarioId = useSyncExternalStore(
+    subscribeToNothing,
+    readScenarioId,
+    () => null,
+  );
+  const activeScenario = useMemo<DemoScenario | null>(
+    () => getScenario(scenarioId) ?? null,
+    [scenarioId],
+  );
+  const [prefilledScenarioId, setPrefilledScenarioId] = useState<string | null>(
     null,
   );
+  if (activeScenario && prefilledScenarioId !== activeScenario.id) {
+    setPrefilledScenarioId(activeScenario.id);
+    setSourceCountry(activeScenario.sourceCountry);
+    setDob(activeScenario.dob);
+  }
   const autoStartedRef = useRef(false);
 
   const startedAtRef = useRef<number | null>(null);
@@ -278,14 +310,11 @@ export default function ScanPage() {
     [],
   );
 
+  // Fetch the demo card image as a File so it goes through the same code
+  // path as a user upload. Auto-start happens once schedules load.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const id = new URLSearchParams(window.location.search).get("scenario");
-    const sc = getScenario(id);
+    const sc = activeScenario;
     if (!sc) return;
-    setActiveScenario(sc);
-    setSourceCountry(sc.sourceCountry);
-    setDob(sc.dob);
     let cancelled = false;
     void (async () => {
       try {
@@ -313,7 +342,7 @@ export default function ScanPage() {
     return () => {
       cancelled = true;
     };
-  }, [addFiles]);
+  }, [activeScenario, addFiles]);
 
   const removeFile = useCallback(
     (index: number) => {
@@ -552,11 +581,17 @@ export default function ScanPage() {
   // Auto-start once a scenario has been prefilled and schedules are ready.
   // The ref guard means a manual re-run from a scenario URL still works
   // (clicking "Read & reconcile" after the auto-run completes).
+  // start() resets progress state before its first await, so it runs from
+  // a task rather than the effect body; the cleanup cancels it if the
+  // inputs change (or the page unmounts) before it fires.
   useEffect(() => {
     if (!activeScenario || autoStartedRef.current) return;
     if (files.length === 0 || running || !destSchedule || !sourceSchedule) return;
-    autoStartedRef.current = true;
-    void start();
+    const timer = setTimeout(() => {
+      autoStartedRef.current = true;
+      void start();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [activeScenario, files, running, destSchedule, sourceSchedule, start]);
 
   // Phase D — Vision Safety Loop. Rows with any field below
@@ -1976,11 +2011,12 @@ function EditableCell({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string>(value ?? "");
 
-  // Keep the draft in sync if the parent value changes externally
-  // (e.g. a re-parse) and we're not currently editing.
-  useEffect(() => {
-    if (!editing) setDraft(value ?? "");
-  }, [value, editing]);
+  // Seed the draft from the current value each time editing starts, so an
+  // external change (e.g. a re-parse) is picked up without an effect.
+  const beginEdit = () => {
+    setDraft(value ?? "");
+    setEditing(true);
+  };
 
   if (editing && !disabled) {
     return (
@@ -2025,12 +2061,12 @@ function EditableCell({
       role={disabled ? undefined : "button"}
       tabIndex={disabled ? -1 : 0}
       onClick={() => {
-        if (!disabled) setEditing(true);
+        if (!disabled) beginEdit();
       }}
       onKeyDown={(e) => {
         if (!disabled && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
-          setEditing(true);
+          beginEdit();
         }
       }}
       style={{
