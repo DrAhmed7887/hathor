@@ -53,7 +53,7 @@ result2 = pass_two(result1)
 result3 = pass_three(result2)
 ```
 
-That is a script, not an agent. The Claude model decides which tools to call, in what order,
+That is a script, not an agent. The agent decides which tools to call, in what order,
 based on what it discovers. Your job is to provide good tools and a good system prompt —
 not to orchestrate the reasoning.
 
