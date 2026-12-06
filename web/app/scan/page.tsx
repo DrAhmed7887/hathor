@@ -253,9 +253,31 @@ export default function ScanPage() {
     };
   }, [previewUrls]);
 
-  // Read ?scenario=<id> on mount: prefill DOB + source country and fetch the
-  // demo card image as a File so it goes through the same code path as a
-  // user upload. Auto-start happens in the next effect once schedules load.
+  const addFiles = useCallback(
+    (incoming: File[]) => {
+      // Filter to images only and respect the MAX_FILES cap. Existing
+      // files are preserved so the user can build a 1-3-image set
+      // across multiple drops/clicks.
+      const images = incoming.filter((f) => f.type.startsWith("image/"));
+      if (images.length === 0) return;
+      setFiles((prev) => {
+        const room = Math.max(0, MAX_FILES - prev.length);
+        const accepted = images.slice(0, room);
+        if (accepted.length === 0) return prev;
+        const nextFiles = [...prev, ...accepted];
+        const newUrls = accepted.map((f) => URL.createObjectURL(f));
+        setPreviewUrls((prevUrls) => [...prevUrls, ...newUrls]);
+        return nextFiles;
+      });
+      setParsed(null);
+      setError(null);
+      setTrail([]);
+      setImageProgress([]);
+      setElapsedMs(null);
+    },
+    [],
+  );
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const id = new URLSearchParams(window.location.search).get("scenario");
@@ -291,34 +313,7 @@ export default function ScanPage() {
     return () => {
       cancelled = true;
     };
-    // Mount-only: scenario id is taken from the URL once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const addFiles = useCallback(
-    (incoming: File[]) => {
-      // Filter to images only and respect the MAX_FILES cap. Existing
-      // files are preserved so the user can build a 1-3-image set
-      // across multiple drops/clicks.
-      const images = incoming.filter((f) => f.type.startsWith("image/"));
-      if (images.length === 0) return;
-      setFiles((prev) => {
-        const room = Math.max(0, MAX_FILES - prev.length);
-        const accepted = images.slice(0, room);
-        if (accepted.length === 0) return prev;
-        const nextFiles = [...prev, ...accepted];
-        const newUrls = accepted.map((f) => URL.createObjectURL(f));
-        setPreviewUrls((prevUrls) => [...prevUrls, ...newUrls]);
-        return nextFiles;
-      });
-      setParsed(null);
-      setError(null);
-      setTrail([]);
-      setImageProgress([]);
-      setElapsedMs(null);
-    },
-    [],
-  );
+  }, [addFiles]);
 
   const removeFile = useCallback(
     (index: number) => {
