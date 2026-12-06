@@ -10,6 +10,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { NextRequest } from "next/server";
 
+import { repoRoot } from "@/lib/repo-root";
+
 export const runtime = "nodejs";
 
 const ALLOWED: Record<string, string> = {
@@ -35,8 +37,8 @@ export async function GET(
       { status: 404 },
     );
   }
-  const filePath = path.join(process.cwd(), "..", "data", "schedules", file);
   try {
+    const filePath = path.join(repoRoot(), "data", "schedules", file);
     const raw = await fs.readFile(filePath, "utf-8");
     return new Response(raw, {
       headers: {

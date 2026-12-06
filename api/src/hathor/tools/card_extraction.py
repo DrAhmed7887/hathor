@@ -25,6 +25,7 @@ import time
 from anthropic import AsyncAnthropic
 from claude_agent_sdk import tool
 
+from hathor.paths import repo_root
 from hathor.schemas.extraction import (
     CardExtractionOutput,
     CardMetadata,
@@ -201,15 +202,11 @@ def _resolve_image_path(raw: str) -> pathlib.Path:
     ``hathor.server``) is the authoritative path validator; this helper
     only normalises so the tool can also be invoked directly with either
     an absolute or a repo-relative path.
-
-    From this file (``api/src/hathor/tools/card_extraction.py``):
-    parents[0..4] = tools, hathor (pkg), src, api, hathor (repo root).
     """
     p = pathlib.Path(raw)
     if p.is_absolute():
         return p
-    repo_root = pathlib.Path(__file__).resolve().parents[4]
-    return (repo_root / p).resolve()
+    return (repo_root() / p).resolve()
 
 
 def _strip_json_fence(text: str) -> str:

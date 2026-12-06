@@ -1,11 +1,11 @@
 """Tool: get_schedule — load and filter a country's vaccination schedule."""
 
 import json
-from pathlib import Path
 from claude_agent_sdk import tool
+from hathor.paths import repo_root
 from hathor.schedules.age import with_normalized_age
 
-SCHEDULES_DIR = Path(__file__).parent.parent.parent.parent.parent / "data" / "schedules"
+SCHEDULES_DIR = repo_root() / "data" / "schedules"
 
 COUNTRY_MAP = {
     "egypt": "egypt.json",

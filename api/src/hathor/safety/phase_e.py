@@ -32,9 +32,9 @@ Composition semantics (Adjustment 2 — approved):
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
 from typing import Callable
 
+from hathor.paths import repo_root
 from hathor.schemas.recommendation import (
     OVERRIDE_JUSTIFICATION_CODES,
     Recommendation,
@@ -45,7 +45,7 @@ from hathor.tools.intervals import INTERVAL_RULES
 
 # ── Egypt schedule — loaded once at import time ───────────────────────────────
 
-_SCHEDULES_DIR = Path(__file__).parent.parent.parent.parent.parent / "data" / "schedules"
+_SCHEDULES_DIR = repo_root() / "data" / "schedules"
 
 
 def _load_egypt() -> dict:

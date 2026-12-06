@@ -13,7 +13,6 @@ import argparse
 import datetime
 import json
 import os
-import pathlib
 
 import anyio
 
@@ -27,6 +26,7 @@ from claude_agent_sdk.types import (
 )
 
 from hathor.agent_prompt import SYSTEM_PROMPT, SYSTEM_PROMPT_SPECIALISTS
+from hathor.paths import repo_root
 from hathor.tools import HATHOR_TOOLS
 
 # Pair the system prompt to the active extraction tool. When the
@@ -43,7 +43,7 @@ DEFAULT_MODEL = os.environ.get("HATHOR_MODEL", "claude-opus-4-7")
 OPUS_MODEL = "claude-opus-4-7"
 MCP_SERVER_NAME = "hathor"
 
-EVAL_DIR = pathlib.Path(__file__).parents[4] / "evaluation" / "flagship_africa"
+EVAL_DIR = repo_root() / "evaluation" / "flagship_africa"
 
 
 def _build_default_prompt() -> str:
