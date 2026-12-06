@@ -1532,6 +1532,25 @@ class TestEmitRecommendationsIntegration(unittest.TestCase):
                 self.assertNotIn("active_results", body)
                 self.assertIn("source_dose_indices", body.get("message", ""))
 
+
+        with self.subTest(label="mixed batch keeps schema errors"):
+            body = self._invoke({
+                "recommendations": [
+                    dict(base_rec),
+                    {**base_rec, "recommendation_id": "rec-bad-confidence",
+                     "source_dose_indices": [0], "agent_confidence": "high"},
+                ],
+                "clinical_context": {
+                    "child_dob": "2024-01-01",
+                    "target_country": "Egypt",
+                    "source_country": "Nigeria",
+                    "confirmed_doses": confirmed_doses,
+                },
+            })
+            self.assertEqual(body.get("error"), "missing_source_dose_indices", body)
+            self.assertEqual(len(body["details"]), 1, body)
+            self.assertEqual(len(body.get("schema_errors", [])), 1, body)
+
         self.assertIn(DOSE_VERDICT_INDEX_CONTRACT, SYSTEM_PROMPT)
         self.assertIn(DOSE_VERDICT_INDEX_CONTRACT, SYSTEM_PROMPT_SPECIALISTS)
         self.assertNotIn("guard-return", SYSTEM_PROMPT)

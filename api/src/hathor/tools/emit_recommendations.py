@@ -28,6 +28,7 @@ import uuid
 from datetime import date
 
 from claude_agent_sdk import tool
+from pydantic import ValidationError
 
 # NOTE: hathor.safety.phase_e is NOT imported at module level.
 # phase_e.py imports from hathor.tools.dose_validation, which triggers
@@ -35,6 +36,7 @@ from claude_agent_sdk import tool
 # Deferring the import to inside the function body breaks the cycle.
 from hathor.schemas.recommendation import (
     DOSE_VERDICT_INDEX_CONTRACT,
+    MISSING_SOURCE_DOSE_INDICES,
     Recommendation,
     ValidationResult,
 )
@@ -171,24 +173,24 @@ async def emit_recommendations(args: dict) -> dict:
     for i, rec_dict in enumerate(raw_recs):
         try:
             recommendations.append(Recommendation.model_validate(rec_dict))
-        except Exception as exc:
+        except ValidationError as exc:
             text = f"recommendations[{i}]: {exc}"
-            if "missing_source_dose_indices" in str(exc):
+            if any(e["type"] == MISSING_SOURCE_DOSE_INDICES for e in exc.errors()):
                 index_errors.append(text)
             else:
                 schema_errors.append(text)
+        except Exception as exc:
+            schema_errors.append(f"recommendations[{i}]: {exc}")
 
     if index_errors:
-        return {
-            "content": [{
-                "type": "text",
-                "text": json.dumps({
-                    "error": "missing_source_dose_indices",
-                    "message": DOSE_VERDICT_INDEX_CONTRACT,
-                    "details": index_errors,
-                }),
-            }]
+        body = {
+            "error": MISSING_SOURCE_DOSE_INDICES,
+            "message": DOSE_VERDICT_INDEX_CONTRACT,
+            "details": index_errors,
         }
+        if schema_errors:
+            body["schema_errors"] = schema_errors
+        return {"content": [{"type": "text", "text": json.dumps(body)}]}
 
     if schema_errors:
         return {

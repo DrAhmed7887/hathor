@@ -33,6 +33,7 @@ from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 #: Justification codes for ``override_required`` severity (Friction by Design).
 #: When severity is ``override_required`` the clinician must select exactly one code.
@@ -52,6 +53,9 @@ RecommendationKind = Literal[
     "dose_verdict",   # a given dose is valid / invalid / marginal
     "contra",         # contraindication flag
 ]
+
+#: Pydantic error type raised when a dose_verdict omits source_dose_indices.
+MISSING_SOURCE_DOSE_INDICES = "missing_source_dose_indices"
 
 DOSE_VERDICT_INDEX_CONTRACT = (
     "Every dose_verdict must include source_dose_indices: integer indices into "
@@ -118,7 +122,9 @@ class Recommendation(BaseModel):
         if isinstance(data, dict) and data.get("kind") == "dose_verdict":
             indices = data.get("source_dose_indices", None)
             if "source_dose_indices" not in data or indices is None:
-                raise ValueError(DOSE_VERDICT_INDEX_CONTRACT)
+                raise PydanticCustomError(
+                    MISSING_SOURCE_DOSE_INDICES, DOSE_VERDICT_INDEX_CONTRACT
+                )
         return data
 
 
