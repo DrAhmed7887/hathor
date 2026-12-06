@@ -28,9 +28,13 @@ The code is the source of truth. Current defaults, each overridable by its env v
 |---|---|---|
 | Orchestrator agent, API server, vision extraction | `claude-opus-4-7` | `HATHOR_MODEL`, `HATHOR_VISION_MODEL` |
 | Specialist sub-agents, extraction enrichment | `claude-sonnet-4-6` | `HATHOR_SPECIALIST_MODEL`, `HATHOR_ENRICH_MODEL` |
+| Web `/api/parse-card` vision call | `claude-opus-4-7` | `HATHOR_CARD_MODEL` |
+| Web `/api/chat` intake, antigen normalizer | `claude-haiku-4-5-20251001` | `HATHOR_CHAT_MODEL`, `HATHOR_NORMALIZER_MODEL` |
 
-Defined in `api/src/hathor/run_agent.py`, `server.py`, `tools/card_extraction.py`,
-`tools/card_extraction_subagent.py` and `specialists/_base.py`. Change a default
+Defined in `run_agent.py`, `server.py`, `tools/card_extraction.py`,
+`tools/card_extraction_subagent.py` and `specialists/_base.py` (all under `api/src/hathor/`),
+plus `web/app/api/parse-card/route.ts`, `web/app/api/chat/route.ts` and
+`web/lib/antigen-normalizer.ts`. `HATHOR_VISION_MODEL` does not affect the web route. Change a default
 there, then update this table. Repo safety rules win over model-specific assumptions.
 
 Use the orchestrator default for development, demos and evaluation runs. Run Sonnet
@@ -150,7 +154,8 @@ hathor/
 version-matched guide in `web/node_modules/next/dist/docs/` before writing App
 Router code, and keep `web/AGENTS.md` in place. Hathor-specific points:
 
-- Long handlers set `export const maxDuration = N` (see `/api/chat`, the SSE intake).
+- Long handlers set `export const maxDuration = N`: `/api/chat` (SSE intake, 60) and
+  `/api/parse-card` (vision call, 90).
 - Use the Node runtime for SSE routes, not `runtime = 'edge'`.
 - `RouteContext` / `PageProps` / `LayoutProps` are generated globals; run
   `npx next typegen` before `npm run typecheck`.
