@@ -32,7 +32,7 @@ free-text). Both are logged to FHIR Provenance. See ValidationResult fields.
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 #: Justification codes for ``override_required`` severity (Friction by Design).
 #: When severity is ``override_required`` the clinician must select exactly one code.
@@ -52,6 +52,13 @@ RecommendationKind = Literal[
     "dose_verdict",   # a given dose is valid / invalid / marginal
     "contra",         # contraindication flag
 ]
+
+DOSE_VERDICT_INDEX_CONTRACT = (
+    "Every dose_verdict must include source_dose_indices: integer indices into "
+    "clinical_context.confirmed_doses, or [] for gap mode (a missing dose whose "
+    "absence is the finding). emit_recommendations rejects an omitted "
+    "source_dose_indices with error missing_source_dose_indices. Do not omit the field."
+)
 
 
 class HITLCorrectionRecord(BaseModel):
@@ -104,6 +111,15 @@ class Recommendation(BaseModel):
     pre_hitl_snapshot: list[HITLCorrectionRecord] = []  # HITL audit trail; empty when no corrections fired
     source_verdicts: list[dict] = []              # for EG-CONTRA-001: [{"source": str, "verdict": bool, "reason": str}]
                                                   # "source" ∈ {"EgyptMoH", "ManufacturerLabel", "WHO-DAK"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_dose_verdict_indices(cls, data):
+        if isinstance(data, dict) and data.get("kind") == "dose_verdict":
+            indices = data.get("source_dose_indices", None)
+            if "source_dose_indices" not in data or indices is None:
+                raise ValueError(DOSE_VERDICT_INDEX_CONTRACT)
+        return data
 
 
 class ValidationResult(BaseModel):
