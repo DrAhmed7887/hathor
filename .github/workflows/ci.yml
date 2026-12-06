@@ -48,15 +48,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen
-      # Four phase-E tests still expect Hexavalent in the Egypt schedule, which
-      # the Egypt v2.1 remodel (3654998) replaced with Pentavalent. They are
-      # deselected until the clinical owner updates them; everything else runs.
-      - run: >-
-          uv run --frozen pytest -q
-          --deselect tests/test_phase_e.py::TestMaxDoseCount::test_hexavalent_max_dose
-          --deselect tests/test_phase_e.py::TestMinIntervalMet::test_egypt_interval_rule_takes_precedence
-          --deselect tests/test_phase_e.py::TestComponentAntigenSatisfaction::test_hexavalent_dose2_interval_too_short_fails
-          --deselect tests/test_phase_e.py::TestComponentAntigenSatisfaction::test_pentavalent_dose1_passes
+      - run: uv run --frozen pytest -q
 
   web:
     runs-on: ubuntu-latest

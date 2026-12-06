@@ -14,8 +14,10 @@ Covers:
   gate()          has_failures flag
 """
 
+import json
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 
 from hathor.safety.phase_e import (
     COMBINATION_COMPONENTS,
@@ -72,6 +74,31 @@ def _rec(
         reasoning="test reasoning",
         agent_confidence=agent_confidence,
         source_dose_indices=source_dose_indices or [],
+    )
+
+
+def _egypt_schedule() -> dict:
+    path = Path(__file__).resolve().parents[2] / "data" / "schedules" / "egypt.json"
+    return json.loads(path.read_text())
+
+
+def _schedule_min_age_days(schedule: dict, antigen: str, dose_number: int) -> int:
+    for dose in schedule["doses"]:
+        if dose["antigen"] == antigen and dose["dose_number"] == dose_number:
+            return dose["minimum_age_months"] * 30
+    raise AssertionError(f"{antigen} dose {dose_number} is not in data/schedules/egypt.json")
+
+
+def _schedule_min_interval_days(schedule: dict, antigen: str, from_dose: int, to_dose: int) -> int:
+    for rule in schedule["interval_rules"]:
+        if (
+            rule["antigen"] == antigen
+            and rule["from_dose"] == from_dose
+            and rule["to_dose"] == to_dose
+        ):
+            return rule["minimum_interval_days"]
+    raise AssertionError(
+        f"{antigen} interval {from_dose}->{to_dose} is not in data/schedules/egypt.json"
     )
 
 
@@ -213,13 +240,22 @@ class TestMaxDoseCount(unittest.TestCase):
         rec = _rec(antigen="UnknownAntigen", dose_number=1, kind="dose_verdict")
         self.assertIsNone(_rule_max_dose_count(rec, ctx))
 
-    def test_hexavalent_max_dose(self):
-        # Egypt schedule has Hexavalent doses 1, 2, 3. Dose 4 → fail.
-        ctx = _ctx()
-        rec = _rec(antigen="Hexavalent", dose_number=4, kind="due")
-        result = _rule_max_dose_count(rec, ctx)
+    def test_dose_above_schedule_maximum_fails(self):
+        schedule = _egypt_schedule()
+        antigen = "Pentavalent"
+        maximum = max(
+            dose["dose_number"]
+            for dose in schedule["doses"]
+            if dose["antigen"] == antigen
+        )
+        result = _rule_max_dose_count(
+            _rec(antigen=antigen, dose_number=maximum + 1, kind="due"),
+            _ctx(),
+        )
         self.assertIsNotNone(result)
         self.assertEqual(result.severity, "fail")
+        self.assertIn(str(maximum), result.rule_rationale)
+        self.assertIn("Egypt", result.rule_rationale)
 
 
 # ── HATHOR-DOSE-002 — min_interval_met ───────────────────────────────────────
@@ -270,34 +306,35 @@ class TestMinIntervalMet(unittest.TestCase):
         rec = _rec(antigen="MMR", dose_number=2, kind="dose_verdict", source_dose_indices=[1])
         self.assertIsNone(_rule_min_interval_met(rec, ctx))
 
-    def test_egypt_interval_rule_takes_precedence(self):
-        # Hexavalent: Egypt interval dose 1→2 = 56 days. 40 days < 56 → fail.
+    def _pentavalent_pair(self, gap_days: int):
+        antigen = "Pentavalent"
+        prior = date(2024, 3, 1)
+        current = prior + timedelta(days=gap_days)
         ctx = _ctx(
             child_dob=date(2024, 1, 1),
             confirmed_doses=[
-                {"antigen": "Hexavalent", "date_administered": "2024-03-01", "dose_number": 1},
-                {"antigen": "Hexavalent", "date_administered": "2024-04-10", "dose_number": 2},
+                {"antigen": antigen, "date_administered": prior.isoformat(), "dose_number": 1},
+                {"antigen": antigen, "date_administered": current.isoformat(), "dose_number": 2},
             ],
         )
-        rec = _rec(antigen="Hexavalent", dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
-        result = _rule_min_interval_met(rec, ctx)
+        rec = _rec(antigen=antigen, dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
+        return _rule_min_interval_met(rec, ctx)
+
+    def test_egypt_interval_rule_takes_precedence(self):
+        minimum = _schedule_min_interval_days(_egypt_schedule(), "Pentavalent", 1, 2)
+        result = self._pentavalent_pair(minimum - 1)
         self.assertIsNotNone(result)
         self.assertEqual(result.severity, "fail")
-        self.assertIn("Egypt", result.rule_rationale)
+        self.assertIn("Egypt EPI schedule", result.rule_rationale)
+        self.assertIn(str(minimum), result.rule_rationale)
 
     def test_egypt_interval_passes_at_threshold(self):
-        # Hexavalent: Egypt interval dose 1→2 = 56 days. Exactly 56 → pass.
-        ctx = _ctx(
-            child_dob=date(2024, 1, 1),
-            confirmed_doses=[
-                {"antigen": "Hexavalent", "date_administered": "2024-03-01", "dose_number": 1},
-                {"antigen": "Hexavalent", "date_administered": "2024-04-26", "dose_number": 2},
-            ],
-        )
-        rec = _rec(antigen="Hexavalent", dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
-        result = _rule_min_interval_met(rec, ctx)
+        minimum = _schedule_min_interval_days(_egypt_schedule(), "Pentavalent", 1, 2)
+        result = self._pentavalent_pair(minimum)
         self.assertIsNotNone(result)
         self.assertEqual(result.severity, "pass")
+        self.assertIn("Egypt EPI schedule", result.rule_rationale)
+        self.assertIn(str(minimum), result.rule_rationale)
 
 
 # ── HATHOR-AGE-002 — antigen_in_scope ────────────────────────────────────────
@@ -384,31 +421,46 @@ class TestComponentAntigenSatisfaction(unittest.TestCase):
         self.assertEqual(result.rule_id, "HATHOR-EPI-001")
         self.assertIn("below minimum", result.rule_rationale)
 
-    def test_hexavalent_dose2_interval_too_short_fails(self):
-        # Hexavalent Egypt interval dose 1→2 = 56 days. 30 days < 56 → fail.
+    def test_schedule_interval_too_short_fails(self):
+        schedule = _egypt_schedule()
+        antigen = "Pentavalent"
+        minimum = _schedule_min_interval_days(schedule, antigen, 1, 2)
+        dob = date(2024, 1, 1)
+        dose1 = dob + timedelta(days=_schedule_min_age_days(schedule, antigen, 1))
+        dose2 = dose1 + timedelta(days=minimum - 1)
+        self.assertGreaterEqual(
+            (dose2 - dob).days,
+            _schedule_min_age_days(schedule, antigen, 2),
+        )
         ctx = _ctx(
-            child_dob=date(2024, 1, 1),
+            child_dob=dob,
             confirmed_doses=[
-                {"antigen": "Hexavalent", "date_administered": "2024-03-10", "dose_number": 1},
-                {"antigen": "Hexavalent", "date_administered": "2024-04-09", "dose_number": 2},
+                {"antigen": antigen, "date_administered": dose1.isoformat(), "dose_number": 1},
+                {"antigen": antigen, "date_administered": dose2.isoformat(), "dose_number": 2},
             ],
         )
-        rec = _rec(antigen="Hexavalent", dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
+        rec = _rec(antigen=antigen, dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
         result = _rule_component_antigen_satisfaction(rec, ctx)
         self.assertIsNotNone(result)
         self.assertEqual(result.severity, "fail")
         self.assertIn("interval", result.rule_rationale)
+        self.assertIn("Egypt EPI schedule", result.rule_rationale)
 
-    def test_hexavalent_dose2_sufficient_interval_passes(self):
-        # 56-day interval (exact Egypt minimum for Hexavalent 1→2). Expect pass.
+    def test_schedule_interval_at_threshold_passes(self):
+        schedule = _egypt_schedule()
+        antigen = "Pentavalent"
+        minimum = _schedule_min_interval_days(schedule, antigen, 1, 2)
+        dob = date(2024, 1, 1)
+        dose1 = dob + timedelta(days=_schedule_min_age_days(schedule, antigen, 1))
+        dose2 = dose1 + timedelta(days=minimum)
         ctx = _ctx(
-            child_dob=date(2024, 1, 1),
+            child_dob=dob,
             confirmed_doses=[
-                {"antigen": "Hexavalent", "date_administered": "2024-03-10", "dose_number": 1},
-                {"antigen": "Hexavalent", "date_administered": "2024-05-05", "dose_number": 2},
+                {"antigen": antigen, "date_administered": dose1.isoformat(), "dose_number": 1},
+                {"antigen": antigen, "date_administered": dose2.isoformat(), "dose_number": 2},
             ],
         )
-        rec = _rec(antigen="Hexavalent", dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
+        rec = _rec(antigen=antigen, dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
         result = _rule_component_antigen_satisfaction(rec, ctx)
         self.assertIsNotNone(result)
         self.assertEqual(result.severity, "pass")
@@ -427,17 +479,39 @@ class TestComponentAntigenSatisfaction(unittest.TestCase):
         self.assertIn("3 component antigens", result.rule_rationale)
 
     def test_pentavalent_dose1_passes(self):
-        # Pentavalent: components DPT, HepB, Hib (3 components, no IPV).
-        # Min age fallback to ACIP default (42 days). Child at 50 days → pass.
-        ctx = _ctx(
-            child_dob=date(2024, 1, 1),
-            confirmed_doses=[{"antigen": "Pentavalent", "date_administered": "2024-02-20", "dose_number": 1}],
+        schedule = _egypt_schedule()
+        antigen = "Pentavalent"
+        minimum_age = _schedule_min_age_days(schedule, antigen, 1)
+        dob = date(2024, 1, 1)
+        on_time = dob + timedelta(days=minimum_age)
+        early = dob + timedelta(days=minimum_age - 1)
+        on_time_result = _rule_component_antigen_satisfaction(
+            _rec(antigen=antigen, dose_number=1, kind="dose_verdict", source_dose_indices=[0]),
+            _ctx(
+                child_dob=dob,
+                confirmed_doses=[{
+                    "antigen": antigen,
+                    "date_administered": on_time.isoformat(),
+                    "dose_number": 1,
+                }],
+            ),
         )
-        rec = _rec(antigen="Pentavalent", dose_number=1, kind="dose_verdict", source_dose_indices=[0])
-        result = _rule_component_antigen_satisfaction(rec, ctx)
-        self.assertIsNotNone(result)
-        self.assertEqual(result.severity, "pass")
-        self.assertIn("3 component antigens", result.rule_rationale)
+        self.assertIsNotNone(on_time_result)
+        self.assertEqual(on_time_result.severity, "pass")
+        self.assertIn("3 component antigens", on_time_result.rule_rationale)
+        early_result = _rule_component_antigen_satisfaction(
+            _rec(antigen=antigen, dose_number=1, kind="dose_verdict", source_dose_indices=[0]),
+            _ctx(
+                child_dob=dob,
+                confirmed_doses=[{
+                    "antigen": antigen,
+                    "date_administered": early.isoformat(),
+                    "dose_number": 1,
+                }],
+            ),
+        )
+        self.assertEqual(early_result.severity, "fail")
+        self.assertIn("Egypt EPI schedule", early_result.rule_rationale)
 
     def test_monovalent_antigen_not_applicable(self):
         # Monovalent DTaP — not in COMBINATION_COMPONENTS → rule returns None.
@@ -1905,6 +1979,17 @@ class TestEmissionCompletenessAndIdNamespace(unittest.TestCase):
         )
         body = self._invoke(payload)
         self.assertNotIn("error", body, body)
+
+
+class TestPhaseEStaysInCi(unittest.TestCase):
+    def test_workflow_does_not_deselect_phase_e(self):
+        workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+        text = workflow.read_text()
+        self.assertNotIn(
+            "--deselect",
+            text,
+            "Do not deselect Phase E tests. Read thresholds from data/schedules/egypt.json.",
+        )
 
 
 if __name__ == "__main__":
