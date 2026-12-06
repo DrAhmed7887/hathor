@@ -34,9 +34,9 @@ function sourceFiles(dir: string): string[] {
     .map((rel) => path.join(dir, rel));
 }
 
-const CWD_PARENT = /process\.cwd\(\)\s*,\s*["'`]\.\.["'`]/;
+const CWD_PARENT = /process\.cwd\(\)\s*,\s*["'`]\.\.(?:["'`]|\/)/;
 
-test("app and lib code do not join process.cwd() with ..", () => {
+test("app, lib and components do not join process.cwd() with ..", () => {
   const web = path.join(repoRoot(here), "web");
   const hits = ["app", "lib", "components"]
     .flatMap((dir) => sourceFiles(path.join(web, dir)))
