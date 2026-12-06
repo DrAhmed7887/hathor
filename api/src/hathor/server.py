@@ -54,6 +54,7 @@ from claude_agent_sdk.types import (
 )
 
 from hathor.agent_prompt import SYSTEM_PROMPT
+from hathor.paths import repo_root
 from hathor.safety import phase_d
 from hathor.schemas.extraction import CardExtractionOutput, FieldExtraction
 from hathor.server_sessions import RECONCILE_SESSIONS, SESSIONS, HITLSession
@@ -64,7 +65,7 @@ MODEL = os.environ.get("HATHOR_MODEL", "claude-opus-4-7")
 MCP_SERVER_NAME = "hathor"
 
 _log = logging.getLogger("hathor.server")
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+REPO_ROOT = repo_root()
 CARDS_DIR = (REPO_ROOT / "cards").resolve()
 
 app = FastAPI(title="Hathor API", version="0.1.0")

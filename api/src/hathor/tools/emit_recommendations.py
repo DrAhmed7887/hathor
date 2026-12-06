@@ -28,12 +28,18 @@ import uuid
 from datetime import date
 
 from claude_agent_sdk import tool
+from pydantic import ValidationError
 
 # NOTE: hathor.safety.phase_e is NOT imported at module level.
 # phase_e.py imports from hathor.tools.dose_validation, which triggers
 # hathor/tools/__init__.py, which imports this module → circular import.
 # Deferring the import to inside the function body breaks the cycle.
-from hathor.schemas.recommendation import Recommendation, ValidationResult
+from hathor.schemas.recommendation import (
+    DOSE_VERDICT_INDEX_CONTRACT,
+    MISSING_SOURCE_DOSE_INDICES,
+    Recommendation,
+    ValidationResult,
+)
 
 
 def _serialize_result(r: ValidationResult, agent_id: str | None = None) -> dict:
@@ -108,15 +114,9 @@ def _check_emission_completeness(
         "here. Do not make clinical claims in your text response that are not also "
         "represented in this list. Narrative text (card summary, educational notes, "
         "uncertainty annotations) goes in your text response, not here. "
-        "REQUIRED on every 'dose_verdict' recommendation: source_dose_indices — a list "
-        "of integer indices into clinical_context.confirmed_doses identifying the dose(s) "
-        "this verdict evaluates. Convention: last index = dose being evaluated; "
+        + DOSE_VERDICT_INDEX_CONTRACT
+        + " Convention: last index = dose being evaluated; "
         "second-to-last = prior dose in the series when the verdict depends on an interval. "
-        "Phase E rules (HATHOR-AGE-001 min-age, HATHOR-AGE-003 rotavirus cutoff, "
-        "HATHOR-DOSE-002 interval, HATHOR-DOSE-003 grace period, HATHOR-EPI-002 live-coadmin) "
-        "all guard-return None when source_dose_indices is missing on a dose_verdict, which "
-        "silently skips the rule and bypasses the Friction by Design override pathway. "
-        "A dose_verdict without source_dose_indices is a malformed recommendation. "
         "Phase E will validate each recommendation against deterministic clinical rules "
         "and return a ValidationResult per recommendation with severity 'pass', 'warn', "
         "'fail', or 'override_required'. "
@@ -169,11 +169,28 @@ async def emit_recommendations(args: dict) -> dict:
     # Validate each recommendation dict against the Recommendation schema
     recommendations: list[Recommendation] = []
     schema_errors: list[str] = []
+    index_errors: list[str] = []
     for i, rec_dict in enumerate(raw_recs):
         try:
             recommendations.append(Recommendation.model_validate(rec_dict))
+        except ValidationError as exc:
+            text = f"recommendations[{i}]: {exc}"
+            if any(e["type"] == MISSING_SOURCE_DOSE_INDICES for e in exc.errors()):
+                index_errors.append(text)
+            else:
+                schema_errors.append(text)
         except Exception as exc:
             schema_errors.append(f"recommendations[{i}]: {exc}")
+
+    if index_errors:
+        body = {
+            "error": MISSING_SOURCE_DOSE_INDICES,
+            "message": DOSE_VERDICT_INDEX_CONTRACT,
+            "details": index_errors,
+        }
+        if schema_errors:
+            body["schema_errors"] = schema_errors
+        return {"content": [{"type": "text", "text": json.dumps(body)}]}
 
     if schema_errors:
         return {

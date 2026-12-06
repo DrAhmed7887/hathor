@@ -34,7 +34,6 @@ Postgres-backed bundle table) is Phase C work; see docs/DEFERRED_DOC_UPDATES.md.
 
 import json
 import logging
-import pathlib
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -44,10 +43,12 @@ from fhir.resources.R4B.provenance import Provenance
 if TYPE_CHECKING:
     from hathor.server_sessions import OverrideRecord
 
+from hathor.paths import repo_root
+
 _log = logging.getLogger("hathor.fhir.provenance")
 
 # Repo-root-relative log sink. Per-process append; not rotated. See module docstring.
-_REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+_REPO_ROOT = repo_root()
 _LOG_PATH = _REPO_ROOT / "evaluation" / "provenance_log.jsonl"
 
 # ── Local Hathor CodeSystems ──────────────────────────────────────────────────
