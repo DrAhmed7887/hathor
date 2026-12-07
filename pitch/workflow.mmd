@@ -1,0 +1,21 @@
+flowchart LR
+    A["Paper Vaccination Card<br/>(Photo / Scan + Child DOB & Target Country)"] --> B["Card Extraction &amp; Document Intelligence<br/>(Opus 4.7 Vision · Layout Regions · Per-Field Confidence)"]
+    B --> C{"Phase D: Vision Safety Loop<br/>(AMBER Gate · Per-Field &lt; 0.85)"}
+    C -- "&lt; 0.85 or needs_review" --> D["Clinician HITL Review UI<br/>(Edit / Keep / Skip · Confidence → 1.0)"]
+    D --> E
+    C -- "≥ 0.85 (auto-commit)" --> E
+
+    subgraph E["5 Parallel Specialist Sub-Agents (Sonnet 4.6 · asyncio.gather)"]
+        direction TB
+        S1["1. source_country<br/>Issuing EPI detector"]
+        S2["2. attending_physician<br/>Universal error checker"]
+        S3["3. who_baseline<br/>WHO IVB/SAGE cross-check"]
+        S4["4. translator<br/>Non-English → English (conditional)"]
+        S5["5. catch_up_planner<br/>Visit &amp; interval planner"]
+    end
+
+    E --> F["Autonomous Clinical Orchestrator<br/>(Opus 4.7 · Extended Thinking · 8 MCP Tools)<br/>emit_recommendations"]
+    F --> G{"Phase E: Reasoning Safety Loop<br/>(RED Gate · WHO DAK Rules Engine)"}
+    G -- "pass / warn" --> I
+    G -- "fail (blocked)" --> H["Clinician Review &amp; Override<br/>(Reason logged to FHIR Provenance)"]
+    H --> I["Reconciled Record &amp; Catch-Up Plan<br/>(Visit Plan · Clinical Letter · HL7 FHIR R4 Bundle + Provenance)"]

@@ -76,6 +76,23 @@ _EG_INTERVALS: dict[tuple[str, int, int], int] = {
     for r in _EGYPT.get("interval_rules", [])
 }
 
+#: Egypt-schedule equivalents for privately substituted combination products (Q13).
+#: Egypt's public EPI gives Pentavalent at 2-4-6 months; private practice may give
+#: Hexavalent (same DTP/HepB/Hib series plus IPV) instead. A Hexavalent dose is held
+#: to the Egypt Pentavalent minimum ages, intervals and dose count rather than falling
+#: back to the looser ACIP defaults. See docs/CLINICAL_DECISIONS.md Q13.
+_EG_SCHEDULE_EQUIVALENTS: dict[str, str] = {"Hexavalent": "Pentavalent"}
+
+for _alias, _target in _EG_SCHEDULE_EQUIVALENTS.items():
+    for (_ag, _dn), _days in list(_EG_MIN_AGE_DAYS.items()):
+        if _ag == _target:
+            _EG_MIN_AGE_DAYS.setdefault((_alias, _dn), _days)
+    for (_ag, _f, _t), _days in list(_EG_INTERVALS.items()):
+        if _ag == _target:
+            _EG_INTERVALS.setdefault((_alias, _f, _t), _days)
+    if _target in _EG_MAX_DOSE:
+        _EG_MAX_DOSE.setdefault(_alias, _EG_MAX_DOSE[_target])
+
 # ── ACIP 4-day grace period constant (Q4 — resolved) ─────────────────────────
 
 #: Doses administered 1–GRACE_PERIOD_DAYS days before the minimum age or minimum
@@ -241,7 +258,7 @@ PHASE1_ANTIGENS: frozenset[str] = frozenset({
 #: Narrower than Egyptian EPI: PCV and Varicella are Egyptian EPI compulsory
 #: but are not included here because the Nigeria/Egypt Phase 1 intersection
 #: treats them as route-specific rather than universal. Expand the list when
-#: Phase 1 scope grows. See docs/CLINICAL_DECISIONS.md Q7.
+#: Phase 1 scope grows. See docs/CLINICAL_DECISIONS.md Q13.
 REQUIRED_COMPONENT_ANTIGENS: frozenset[str] = frozenset({
     "Diphtheria",
     "Tetanus",
