@@ -548,6 +548,27 @@ source being overridden.
 
 ---
 
+## Q13. Hexavalent doses against the Egypt schedule — HATHOR-AGE-001 / DOSE-001 / DOSE-002
+
+**Decision (Ahmed, 7 Dec 2026):** when the destination is Egypt, a Hexavalent dose is
+checked against the Egypt **Pentavalent** minimum ages, minimum intervals and maximum
+dose count.
+
+**Why:** Egypt's public EPI gives Pentavalent (DTP + HepB + Hib) at 2-4-6 months plus a
+separate IPV (`data/schedules/egypt.json`, source: Egypt MoHP child vaccination card).
+Private practice may substitute Hexavalent (Hexyon, Infanrix Hexa), which gives the same
+DTP/HepB/Hib series plus IPV in one injection (same file, Pentavalent dose 1 note). Before
+the Egypt v2.1 remodel (`3654998`, 26 Apr 2026) the schedule listed Hexavalent with these
+same thresholds (2/3/5 months, 56-day intervals). The remodel relabelled the rows
+Pentavalent, and Hexavalent then fell back to the looser ACIP defaults (42 days, 28-day
+interval), so the Phase E fixtures 01, 02, 03 and 10 failed.
+
+**How:** `_EG_SCHEDULE_EQUIVALENTS` in `api/src/hathor/safety/phase_e.py` copies the
+Pentavalent Egypt thresholds onto Hexavalent at import time. The Egypt schedule data is
+unchanged. The ACIP 4-day grace (Q4) still applies.
+
+---
+
 ## Clinical UI Policy — Friction by Design
 
 **Status:** ADOPTED 2026-04-23. Applies immediately to HATHOR-AGE-003 (Q6, rotavirus
