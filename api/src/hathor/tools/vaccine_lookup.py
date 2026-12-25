@@ -201,17 +201,18 @@ async def lookup_vaccine_equivalence(args: dict) -> dict:
     key = _normalise(name)
 
     entry = VACCINE_DB.get(key)
-
+    synonym_entry = None
     if entry is None:
-        # Fuzzy: try substring match
+        # Resolve exact synonym table BEFORE fuzzy substring match so "Penta"
+        # resolves to Pentavalent (DTP-HepB-Hib), never Pentaxim (DTP-IPV-Hib).
+        synonym_entry = lookup_vaccine_synonym(name)
+
+    if entry is None and synonym_entry is None and len(key) >= 3:
+        # Fuzzy: try substring match only for non-trivial keys
         for db_key, db_val in VACCINE_DB.items():
             if key in db_key or db_key in key:
                 entry = db_val
                 break
-
-    synonym_entry = None
-    if entry is None:
-        synonym_entry = lookup_vaccine_synonym(name)
 
     if entry is None and synonym_entry is None:
         result = {

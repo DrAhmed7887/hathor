@@ -1,5 +1,6 @@
 """Tool: compute_age_at_dose — pure date arithmetic."""
 
+import calendar
 import json
 from datetime import date, datetime
 from claude_agent_sdk import tool
@@ -36,7 +37,8 @@ async def compute_age_at_dose(args: dict) -> dict:
         m = d.month + 1
         y = d.year + (m - 1) // 12
         m = ((m - 1) % 12) + 1
-        next_month = d.replace(year=y, month=m)
+        last_day = calendar.monthrange(y, m)[1]
+        next_month = dob.replace(year=y, month=m, day=min(dob.day, last_day))
         if next_month > dose_date:
             break
         d = next_month

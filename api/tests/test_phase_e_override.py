@@ -9,7 +9,9 @@ Scope:
 
 import json
 import pathlib
+import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -158,26 +160,44 @@ class ProvenanceEmitterTests(unittest.TestCase):
             timestamp=datetime.now(timezone.utc), clinician_id="demo-clinician",
         )
         result = _sample_active_results()[0]
-        before = _LOG_PATH.read_text().count("\n") if _LOG_PATH.exists() else 0
-        provenance_id = write_override_provenance(override=rec, validation_result=result)
-        self.assertTrue(provenance_id)
-        after = _LOG_PATH.read_text().count("\n")
-        self.assertEqual(after, before + 1)
-        # Last line parses and contains our rec
-        last = _LOG_PATH.read_text().splitlines()[-1]
-        entry = json.loads(last)
-        self.assertEqual(entry["provenance"]["target"][0]["display"], "rec-jsonl")
-        self.assertEqual(entry["provenance"]["id"], provenance_id)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_log = pathlib.Path(tmpdir) / "provenance_log.jsonl"
+            with mock.patch("hathor.fhir.provenance._LOG_PATH", tmp_log):
+                provenance_id = write_override_provenance(override=rec, validation_result=result)
+                self.assertTrue(provenance_id)
+                lines = tmp_log.read_text().splitlines()
+                self.assertEqual(len(lines), 1)
+                entry = json.loads(lines[-1])
+                self.assertEqual(entry["provenance"]["target"][0]["display"], "rec-jsonl")
+                self.assertEqual(entry["provenance"]["id"], provenance_id)
 
 
 class OverrideEndpointTests(unittest.TestCase):
     def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._log_patcher = mock.patch(
+            "hathor.fhir.provenance._LOG_PATH",
+            pathlib.Path(self._tmpdir.name) / "provenance_log.jsonl",
+        )
+        self._log_patcher.start()
         self.client = TestClient(app)
         # Fresh session with sample active results
         self.session = RECONCILE_SESSIONS.create(_sample_active_results())
 
     def tearDown(self) -> None:
         RECONCILE_SESSIONS.drop(self.session.session_id)
+        self._log_patcher.stop()
+        self._tmpdir.cleanup()
+
+    def test_spoofed_fail_severity_on_override_required_is_rejected(self) -> None:
+        res = self.client.post(self._url(), json={
+            "recommendation_id": "rec-001",
+            "rule_id": "HATHOR-AGE-003",
+            "severity": "fail",
+            "clinical_reason_text": "Attempted friction bypass.",
+        })
+        self.assertEqual(res.status_code, 400, res.text)
+        self.assertIn("severity mismatch", res.text)
 
     def _url(self, session_id: str | None = None) -> str:
         return f"/session/{session_id or self.session.session_id}/override"

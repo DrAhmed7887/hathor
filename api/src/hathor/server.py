@@ -1010,8 +1010,32 @@ async def submit_override(session_id: str, req: OverrideSubmissionRequest) -> di
     if RECONCILE_SESSIONS.is_expired(session):
         raise HTTPException(410, f"Session expired: {session_id}")
 
-    # Per-severity payload validation.
-    if req.severity == "fail":
+    # Locate the matching recommendation FIRST so we enforce server-side severity
+    # instead of trusting client-supplied req.severity (prevents Friction-by-Design bypass).
+    matching = next(
+        (
+            r for r in session.recommendations
+            if r.get("recommendation_id") == req.recommendation_id
+               and r.get("rule_id") == req.rule_id
+        ),
+        None,
+    )
+    if matching is None:
+        raise HTTPException(
+            404,
+            f"No matching recommendation found for recommendation_id={req.recommendation_id!r}"
+            f" rule_id={req.rule_id!r}",
+        )
+
+    authoritative_severity = matching.get("severity") or req.severity
+    if matching.get("severity") and req.severity != authoritative_severity:
+        raise HTTPException(
+            400,
+            f"severity mismatch: server recorded {authoritative_severity!r}, got {req.severity!r}",
+        )
+
+    # Per-severity payload validation against authoritative server-side severity.
+    if authoritative_severity == "fail":
         if not (req.clinical_reason_text and req.clinical_reason_text.strip()):
             raise HTTPException(
                 400, "severity=fail requires non-empty clinical_reason_text"
@@ -1032,23 +1056,6 @@ async def submit_override(session_id: str, req: OverrideSubmissionRequest) -> di
                 f"justification_code must be one of "
                 f"{sorted(OVERRIDE_JUSTIFICATION_CODES)}; got {req.justification_code!r}",
             )
-
-    # Locate the matching recommendation so Provenance can cite its rule_rationale
-    # and the agent's original proposal.
-    matching = next(
-        (
-            r for r in session.recommendations
-            if r.get("recommendation_id") == req.recommendation_id
-               and r.get("rule_id") == req.rule_id
-        ),
-        None,
-    )
-    if matching is None:
-        raise HTTPException(
-            404,
-            f"No matching recommendation found for recommendation_id={req.recommendation_id!r}"
-            f" rule_id={req.rule_id!r}",
-        )
 
     now = _dt.datetime.now(_dt.timezone.utc)
     record = OverrideRecord(
