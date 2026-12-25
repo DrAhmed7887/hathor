@@ -7,12 +7,15 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Secret and personal-link scan
         env:
           PERSONAL_PATTERNS: ${{ secrets.PERSONAL_PATTERNS }}
@@ -43,10 +46,12 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
       - run: uv sync --frozen
       - run: uv run --frozen pytest -q
 
@@ -57,11 +62,17 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - uses: actions/cache@v6
+        id: web-modules
+        with:
+          path: web/node_modules
+          key: web-node-modules-${{ runner.os }}-node22-${{ hashFiles('web/package-lock.json') }}
+      - if: steps.web-modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm test
