@@ -209,14 +209,13 @@ def _normalize_pertussis(antigen: str) -> str:
 
     Variants handled:
       - wP acronym-order:  "DTP", "DTwP"  → "DPT"
-      - aP:                "DTaP", "DT"   → "DPT"
+      - aP:                "DTaP"         → "DPT"
 
-    Agents have been observed to emit "DTP" (clinically equivalent to "DPT", only
-    the acronym letter order differs) non-deterministically across runs. Collapsing
-    these variants here stabilises downstream set-membership checks (notably
-    HATHOR-AGE-002 antigen_in_scope) against that naming variance.
+    Note: "DT" (diphtheria + tetanus without pertussis) is intentionally NOT
+    normalized to "DPT" because DT confers zero pertussis protection; it stays
+    in-scope directly via PHASE1_ANTIGENS and ANTIGEN_DISEASE_COVERAGE["DT"].
     """
-    if antigen in ("DTaP", "DT", "DTP", "DTwP"):
+    if antigen in ("DTaP", "DTP", "DTwP"):
         return "DPT"
     return antigen
 
@@ -283,7 +282,8 @@ REQUIRED_COMPONENT_ANTIGENS: frozenset[str] = frozenset({
 #: MMR, MR, MMRV) are resolved via ``COMBINATION_COMPONENTS`` before this
 #: lookup, so they do not need entries here.
 ANTIGEN_DISEASE_COVERAGE: dict[str, frozenset[str]] = {
-    "DPT":       frozenset({"Diphtheria", "Tetanus", "Pertussis"}),  # DTaP/DTwP/DT normalize to DPT
+    "DPT":       frozenset({"Diphtheria", "Tetanus", "Pertussis"}),  # DTaP/DTwP normalize to DPT
+    "DT":        frozenset({"Diphtheria", "Tetanus"}),               # DT has NO pertussis component
     "HepB":      frozenset({"HepB"}),
     "Hib":       frozenset({"Hib"}),
     "OPV":       frozenset({"Polio"}),                               # either polio vaccine satisfies
@@ -401,7 +401,7 @@ def _rule_min_age_valid(rec: Recommendation, ctx: ClinicalContext) -> Validation
     age_days: int | None = None
 
     if rec.kind == "dose_verdict" and rec.source_dose_indices:
-        idx = rec.source_dose_indices[0]
+        idx = rec.source_dose_indices[-1]
         if 0 <= idx < len(ctx.confirmed_doses):
             date_str = ctx.confirmed_doses[idx].get("date_administered")
             if date_str:
@@ -511,7 +511,7 @@ def _rule_min_interval_met(rec: Recommendation, ctx: ClinicalContext) -> Validat
     current_idx = rec.source_dose_indices[-1]
     prior_idx = rec.source_dose_indices[-2]
 
-    if current_idx >= len(ctx.confirmed_doses) or prior_idx >= len(ctx.confirmed_doses):
+    if not (0 <= current_idx < len(ctx.confirmed_doses)) or not (0 <= prior_idx < len(ctx.confirmed_doses)):
         return None
 
     current_date_str = ctx.confirmed_doses[current_idx].get("date_administered")
@@ -637,7 +637,7 @@ def _rule_component_antigen_satisfaction(rec: Recommendation, ctx: ClinicalConte
 
     # Current dose is always the last source index; prior dose (for interval) is second-to-last.
     current_idx = rec.source_dose_indices[-1]
-    if current_idx >= len(ctx.confirmed_doses):
+    if not (0 <= current_idx < len(ctx.confirmed_doses)):
         return None
 
     date_str = ctx.confirmed_doses[current_idx].get("date_administered")
@@ -674,7 +674,7 @@ def _rule_component_antigen_satisfaction(rec: Recommendation, ctx: ClinicalConte
 
     if rec.dose_number >= 2 and len(rec.source_dose_indices) >= 2:
         prior_idx = rec.source_dose_indices[-2]
-        if prior_idx < len(ctx.confirmed_doses):
+        if 0 <= prior_idx < len(ctx.confirmed_doses):
             prior_date_str = ctx.confirmed_doses[prior_idx].get("date_administered")
             if prior_date_str:
                 try:
@@ -780,7 +780,7 @@ def _rule_acip_grace_period(rec: Recommendation, ctx: ClinicalContext) -> Valida
         current_idx = rec.source_dose_indices[-1]
         prior_idx = rec.source_dose_indices[-2]
 
-        if current_idx < len(ctx.confirmed_doses) and prior_idx < len(ctx.confirmed_doses):
+        if 0 <= current_idx < len(ctx.confirmed_doses) and 0 <= prior_idx < len(ctx.confirmed_doses):
             current_date_str = ctx.confirmed_doses[current_idx].get("date_administered")
             prior_date_str = ctx.confirmed_doses[prior_idx].get("date_administered")
 
@@ -824,11 +824,11 @@ def _rule_acip_grace_period(rec: Recommendation, ctx: ClinicalContext) -> Valida
                     pass
 
     # ── Age grace (supersedes HATHOR-AGE-001) ────────────────────────────────
-    # Mirrors _rule_min_age_valid index convention: source_dose_indices[0] for the
+    # Mirrors _rule_min_age_valid index convention: source_dose_indices[-1] for the
     # dose being evaluated in a dose_verdict context.
     if rec.source_dose_indices:
-        idx = rec.source_dose_indices[0]
-        if idx < len(ctx.confirmed_doses):
+        idx = rec.source_dose_indices[-1]
+        if 0 <= idx < len(ctx.confirmed_doses):
             date_str = ctx.confirmed_doses[idx].get("date_administered")
             if date_str:
                 try:
@@ -907,7 +907,7 @@ def _rule_live_vaccine_coadmin(rec: Recommendation, ctx: ClinicalContext) -> Val
         return None
 
     current_idx = rec.source_dose_indices[-1]
-    if current_idx >= len(ctx.confirmed_doses):
+    if not (0 <= current_idx < len(ctx.confirmed_doses)):
         return None
 
     date_str = ctx.confirmed_doses[current_idx].get("date_administered")
@@ -1035,12 +1035,86 @@ def _rule_rotavirus_age_cutoff(rec: Recommendation, ctx: ClinicalContext) -> Val
     """
     if rec.antigen != "Rotavirus":
         return None
-    if rec.kind != "dose_verdict":
+    if rec.kind not in ("dose_verdict", "due", "overdue", "catchup_visit"):
         return None
     if rec.dose_number is None:
         return None
 
     high_burden = ctx.source_country in HIGH_BURDEN_COUNTRIES
+
+    # ── Prospective scheduling path (due / overdue / catchup_visit) ─────────
+    # Block scheduling Rotavirus beyond ACIP age cutoffs (e.g., an 18-month-old
+    # emitted as overdue/due/catchup_visit). Returns None when still in window.
+    if rec.kind in ("due", "overdue", "catchup_visit"):
+        eval_date = rec.target_date or ctx.current_date
+        age_days = (eval_date - ctx.child_dob).days
+        if rec.dose_number == 1 and age_days < ROTAVIRUS_MIN_AGE_DAYS:
+            return ValidationResult(
+                recommendation_id=rec.recommendation_id,
+                severity="fail",
+                rule_id="HATHOR-AGE-003",
+                rule_slug="rotavirus_age_cutoff",
+                rule_rationale=(
+                    f"Scheduled Rotavirus dose 1 at {age_days} days is below the ACIP "
+                    f"minimum age of {ROTAVIRUS_MIN_AGE_DAYS} days (6 weeks)."
+                ),
+            )
+        if age_days >= ROTAVIRUS_SERIES_MAX_AGE_DAYS:
+            if high_burden:
+                return ValidationResult(
+                    recommendation_id=rec.recommendation_id,
+                    severity="override_required",
+                    rule_id="HATHOR-AGE-003",
+                    rule_slug="rotavirus_age_cutoff",
+                    rule_rationale=(
+                        f"Scheduled Rotavirus dose {rec.dose_number} at {age_days} days "
+                        f"exceeds the ACIP series-completion maximum of "
+                        f"{ROTAVIRUS_SERIES_MAX_AGE_DAYS} days (8 months). "
+                        f"Patient origin ({ctx.source_country}) is a high-rotavirus-"
+                        "mortality setting — structured clinician override required."
+                    ),
+                    override_justification_codes=sorted(OVERRIDE_JUSTIFICATION_CODES),
+                )
+            return ValidationResult(
+                recommendation_id=rec.recommendation_id,
+                severity="fail",
+                rule_id="HATHOR-AGE-003",
+                rule_slug="rotavirus_age_cutoff",
+                rule_rationale=(
+                    f"Scheduled Rotavirus dose {rec.dose_number} at {age_days} days "
+                    f"exceeds the ACIP series-completion maximum of "
+                    f"{ROTAVIRUS_SERIES_MAX_AGE_DAYS} days (8 months). "
+                    "Rotavirus window closed; no catch-up indicated."
+                ),
+            )
+        if rec.dose_number == 1 and age_days >= ROTAVIRUS_DOSE1_MAX_AGE_DAYS:
+            if high_burden:
+                return ValidationResult(
+                    recommendation_id=rec.recommendation_id,
+                    severity="override_required",
+                    rule_id="HATHOR-AGE-003",
+                    rule_slug="rotavirus_age_cutoff",
+                    rule_rationale=(
+                        f"Scheduled Rotavirus dose 1 at {age_days} days exceeds the ACIP "
+                        f"dose-1 initiation cutoff of {ROTAVIRUS_DOSE1_MAX_AGE_DAYS} days "
+                        "(15 weeks 0 days). "
+                        f"Patient origin ({ctx.source_country}) is a high-rotavirus-"
+                        "mortality setting — structured clinician override required."
+                    ),
+                    override_justification_codes=sorted(OVERRIDE_JUSTIFICATION_CODES),
+                )
+            return ValidationResult(
+                recommendation_id=rec.recommendation_id,
+                severity="fail",
+                rule_id="HATHOR-AGE-003",
+                rule_slug="rotavirus_age_cutoff",
+                rule_rationale=(
+                    f"Scheduled Rotavirus dose 1 at {age_days} days exceeds the ACIP "
+                    f"dose-1 initiation cutoff of {ROTAVIRUS_DOSE1_MAX_AGE_DAYS} days "
+                    "(15 weeks 0 days). ACIP: dose 1 should not be initiated at ≥15 weeks."
+                ),
+            )
+        return None
 
     # ── Gap-mode path (source_dose_indices == []) ───────────────────────────
     # Evaluate against patient state when no backing dose is indexed. Skipped
@@ -1102,7 +1176,7 @@ def _rule_rotavirus_age_cutoff(rec: Recommendation, ctx: ClinicalContext) -> Val
         return None
 
     current_idx = rec.source_dose_indices[-1]
-    if current_idx >= len(ctx.confirmed_doses):
+    if not (0 <= current_idx < len(ctx.confirmed_doses)):
         return None
 
     date_str = ctx.confirmed_doses[current_idx].get("date_administered")
@@ -1243,11 +1317,12 @@ def _rule_contraindication_source_conflict(rec: Recommendation, ctx: ClinicalCon
     verdicts = [sv["verdict"] for sv in source_verdicts if isinstance(sv.get("verdict"), bool)]
     if not verdicts:
         return None
-    if len(set(verdicts)) == 1:
-        return None  # all sources agree — no conflict to resolve
+    if all(v is False for v in verdicts):
+        return None  # all sources agree safe — no contraindication to enforce
 
-    # Conflict confirmed. Apply "strictest wins": any contraindicated → fail.
+    # Apply "strictest wins": any contraindicated verdict (conflicting OR unanimous) → fail.
     contra_entries = [sv for sv in source_verdicts if sv.get("verdict") is True]
+    is_unanimous = len(set(verdicts)) == 1
 
     if contra_entries:
         # Pick the highest-precedence source that says "contraindicated" for the rationale
@@ -1261,13 +1336,18 @@ def _rule_contraindication_source_conflict(rec: Recommendation, ctx: ClinicalCon
                 continue
             break
 
+        lead = (
+            f"Unanimous contraindication for {rec.antigen}: "
+            if is_unanimous
+            else f"Source conflict for {rec.antigen}: "
+        )
         return ValidationResult(
             recommendation_id=rec.recommendation_id,
             severity="fail",
             rule_id="EG-CONTRA-001",
             rule_slug="contraindication_source_conflict",
             rule_rationale=(
-                f"Source conflict for {rec.antigen}: "
+                f"{lead}"
                 f"{rationale_sv.get('source', 'authoritative source')} marks as "
                 f"contraindicated — {rationale_sv.get('reason', 'reason unspecified')}. "
                 "EG-CONTRA-001 strictest-wins rule: any contraindication in any applicable "

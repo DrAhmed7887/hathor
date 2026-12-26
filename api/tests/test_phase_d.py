@@ -399,6 +399,20 @@ class TestFilterConfirmedDoses(unittest.TestCase):
         r = filter_confirmed_doses(e)
         self.assertEqual(len(r.confirmed), 1)
 
+    def test_gate_preserves_orientation_acknowledged_false(self):
+        # Regression: phase_d.gate() must not silently reset orientation_acknowledged=False to True.
+        e = _extraction([
+            ExtractedDose(
+                transcribed_antigen=_hi("Hexyon"),
+                date_administered=_hi("2024-08-15"),
+            ),
+        ]).model_copy(update={"orientation_acknowledged": False})
+        gated = gate(e)
+        self.assertFalse(gated.auto_committed.orientation_acknowledged)
+        filtered = filter_confirmed_doses(gated.auto_committed)
+        self.assertEqual(len(filtered.confirmed), 0)
+        self.assertEqual(len(filtered.dropped), 1)
+
 
 class TestRejectRequiresReason(unittest.TestCase):
     """Schema-enforced reject reason. A reason-less reject must be
