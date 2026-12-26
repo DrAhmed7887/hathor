@@ -1051,11 +1051,29 @@ class TestRotavirusAgeCutoff(unittest.TestCase):
         self.assertIsNone(_rule_rotavirus_age_cutoff(rec, ctx))
 
     def test_non_dose_verdict_returns_none(self):
-        ctx = _ctx()
-        for kind in ("due", "overdue", "catchup_visit", "contra"):
-            with self.subTest(kind=kind):
+        # contra is always N/A; due/overdue/catchup_visit return None when in-window,
+        # and fail / override_required when child is past the ACIP age cutoffs.
+        ctx_old = _ctx()  # DOB 2024-01-01 → past 240-day cutoff
+        self.assertIsNone(
+            _rule_rotavirus_age_cutoff(_rec(antigen="Rotavirus", dose_number=1, kind="contra"), ctx_old)
+        )
+        for kind in ("due", "overdue", "catchup_visit"):
+            with self.subTest(phase="over_age", kind=kind):
                 rec = _rec(antigen="Rotavirus", dose_number=1, kind=kind)
-                self.assertIsNone(_rule_rotavirus_age_cutoff(rec, ctx))
+                res = _rule_rotavirus_age_cutoff(rec, ctx_old)
+                self.assertIsNotNone(res)
+                self.assertEqual(res.severity, "fail")
+                self.assertEqual(res.rule_id, "HATHOR-AGE-003")
+
+        ctx_young = ClinicalContext(
+            child_dob=date(2024, 1, 1),
+            target_country="Egypt",
+            current_date=date(2024, 3, 21),  # 80 days (within 42..104 day window)
+        )
+        for kind in ("due", "overdue", "catchup_visit"):
+            with self.subTest(phase="in_window", kind=kind):
+                rec = _rec(antigen="Rotavirus", dose_number=1, kind=kind)
+                self.assertIsNone(_rule_rotavirus_age_cutoff(rec, ctx_young))
 
     def test_constants_exported(self):
         self.assertEqual(ROTAVIRUS_MIN_AGE_DAYS, 42)
@@ -1249,13 +1267,19 @@ class TestContraSourceConflict(unittest.TestCase):
         rec = self._contra_rec([])
         self.assertIsNone(_rule_contraindication_source_conflict(rec, _ctx()))
 
-    def test_all_agree_contraindicated_returns_none(self):
-        # No conflict — all say contraindicated; no resolution needed.
+    def test_all_agree_contraindicated_fails(self):
+        # Unanimous contraindication MUST fail (monotonicity: adding a second agreeing
+        # source must never downgrade a contraindication failure to None).
         rec = self._contra_rec([
             {"source": "EgyptMoH", "verdict": True, "reason": "allergy"},
             {"source": "WHO-DAK", "verdict": True, "reason": "allergy"},
         ])
-        self.assertIsNone(_rule_contraindication_source_conflict(rec, _ctx()))
+        result = _rule_contraindication_source_conflict(rec, _ctx())
+        self.assertIsNotNone(result)
+        self.assertEqual(result.severity, "fail")
+        self.assertEqual(result.rule_id, "EG-CONTRA-001")
+        self.assertIn("Unanimous contraindication", result.rule_rationale)
+        self.assertIn("EgyptMoH", result.rule_rationale)
 
     def test_all_agree_safe_returns_none(self):
         # No conflict — all say safe; no resolution needed.
@@ -1996,6 +2020,79 @@ class TestEmissionCompletenessAndIdNamespace(unittest.TestCase):
         )
         body = self._invoke(payload)
         self.assertNotIn("error", body, body)
+
+
+class TestPhaseEWave2ClinicalRegressions(unittest.TestCase):
+    """Regression suite for Wave 2 Phase E clinical safety fixes."""
+
+    def test_dt_does_not_satisfy_pertussis_coverage(self):
+        from hathor.safety.phase_e import expand_antigen_coverage
+        cov = expand_antigen_coverage("DT")
+        self.assertEqual(cov, frozenset({"Diphtheria", "Tetanus"}))
+        self.assertNotIn("Pertussis", cov)
+
+    def test_min_age_and_grace_use_last_source_dose_index(self):
+        # Dose 1 at 2 months (valid), Dose 2 at 4 months (valid for Pentavalent dose 2 min age 120d).
+        # With source_dose_indices=[0, 1], _rule_min_age_valid must evaluate index 1, not index 0.
+        ctx = _ctx(
+            child_dob=date(2024, 1, 1),
+            confirmed_doses=[
+                {"antigen": "Pentavalent", "date_administered": "2024-03-05", "dose_number": 1},  # 64d
+                {"antigen": "Pentavalent", "date_administered": "2024-05-05", "dose_number": 2},  # 125d
+            ],
+        )
+        rec = _rec(antigen="Pentavalent", dose_number=2, kind="dose_verdict", source_dose_indices=[0, 1])
+        age_res = _rule_min_age_valid(rec, ctx)
+        self.assertIsNotNone(age_res)
+        self.assertEqual(age_res.severity, "pass")
+        self.assertIn("125 days", age_res.rule_rationale)
+
+        # Dose 2 at 88 days (2 days shy of 90d Egypt min age; 58d interval ≥ 56d) → grace supersedes HATHOR-AGE-001
+        ctx_grace = _ctx(
+            child_dob=date(2024, 1, 1),
+            confirmed_doses=[
+                {"antigen": "Pentavalent", "date_administered": "2024-01-31", "dose_number": 1},  # 30d
+                {"antigen": "Pentavalent", "date_administered": "2024-03-29", "dose_number": 2},  # 88d (58d interval ok)
+            ],
+        )
+        grace_res = _rule_acip_grace_period(rec, ctx_grace)
+        self.assertIsNotNone(grace_res)
+        self.assertEqual(grace_res.severity, "pass")
+        self.assertEqual(grace_res.supersedes, "HATHOR-AGE-001")
+
+    def test_negative_source_dose_indices_are_rejected_without_wraparound(self):
+        ctx = _ctx(
+            child_dob=date(2024, 1, 1),
+            confirmed_doses=[
+                {"antigen": "Rotavirus", "date_administered": "2024-03-01", "dose_number": 1},
+                {"antigen": "MMR", "date_administered": "2025-01-10", "dose_number": 1},
+            ],
+        )
+        neg_rec = _rec(antigen="MMR", dose_number=1, kind="dose_verdict", source_dose_indices=[-1])
+        self.assertIsNone(_rule_min_age_valid(neg_rec, ctx))
+        self.assertIsNone(_rule_acip_grace_period(neg_rec, ctx))
+        self.assertIsNone(_rule_component_antigen_satisfaction(neg_rec, ctx))
+        from hathor.safety.phase_e import _rule_live_vaccine_coadmin
+        self.assertIsNone(_rule_live_vaccine_coadmin(neg_rec, ctx))
+
+        neg_rota = _rec(antigen="Rotavirus", dose_number=1, kind="dose_verdict", source_dose_indices=[-1])
+        self.assertIsNone(_rule_rotavirus_age_cutoff(neg_rota, ctx))
+
+        neg_interval = _rec(antigen="MMR", dose_number=2, kind="dose_verdict", source_dose_indices=[-2, -1])
+        self.assertIsNone(_rule_min_interval_met(neg_interval, ctx))
+
+    def test_rotavirus_high_burden_overdue_triggers_override_required(self):
+        ctx_ng = ClinicalContext(
+            child_dob=date(2024, 1, 1),
+            target_country="Egypt",
+            source_country="Nigeria",
+            current_date=date(2025, 7, 1),  # ~18 months old
+        )
+        rec = _rec(antigen="Rotavirus", dose_number=1, kind="overdue", source_dose_indices=[])
+        res = _rule_rotavirus_age_cutoff(rec, ctx_ng)
+        self.assertIsNotNone(res)
+        self.assertEqual(res.severity, "override_required")
+        self.assertEqual(res.rule_id, "HATHOR-AGE-003")
 
 
 class TestPhaseEStaysInCi(unittest.TestCase):

@@ -260,6 +260,7 @@ def gate(extraction: CardExtractionOutput) -> PhaseDResult:
             card_metadata=committed_metadata,
             extracted_doses=committed_doses,
             extraction_method=extraction.extraction_method,
+            orientation_acknowledged=extraction.orientation_acknowledged,
         ),
         hitl_queue=hitl,
     )
